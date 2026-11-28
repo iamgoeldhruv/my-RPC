@@ -262,3 +262,138 @@ func TestDecodeRequestRejectsMissingID(t *testing.T) {
 		t.Fatal("expected error for missing request ID")
 	}
 }
+func TestDecodeResponse(t *testing.T) {
+    tests := []struct {
+        name    string
+        input   string
+        wantErr bool
+    }{
+        {
+            name:    "valid result response",
+            input:   `{"id":1,"result":{"value":42}}`,
+            wantErr: false,
+        },
+        {
+            name:    "valid error response",
+            input:   `{"id":1,"error":{"code":404,"message":"method not found"}}`,
+            wantErr: false,
+        },
+        {
+            name:    "missing response ID",
+            input:   `{"result":{"value":42}}`,
+            wantErr: true,
+        },
+        {
+            name:    "invalid JSON",
+            input:   `{"id":1,"result":`,
+            wantErr: true,
+        },
+        {
+            name:    "missing result and error",
+            input:   `{"id":1}`,
+            wantErr: true,
+        },
+        {
+            name:    "both result and error",
+            input:   `{"id":1,"result":42,"error":{"code":500,"message":"failed"}}`,
+            wantErr: true,
+        },
+        {
+            name:    "invalid error code",
+            input:   `{"id":1,"error":{"code":0,"message":"failed"}}`,
+            wantErr: true,
+        },
+        {
+            name:    "invalid error message",
+            input:   `{"id":1,"error":{"code":500,"message":" "}}`,
+            wantErr: true,
+        },
+        {
+            name:    "invalid result JSON",
+            input:   `{"id":1,"result":`,
+            wantErr: true,
+        },
+        {
+            name:    "null response",
+            input:   `null`,
+            wantErr: true,
+        },
+    }
+
+    for _, tt := range tests {
+        t.Run(tt.name, func(t *testing.T) {
+            _, err := DecodeResponse([]byte(tt.input))
+
+            if tt.wantErr && err == nil {
+                t.Fatal("expected error, got nil")
+            }
+
+            if !tt.wantErr && err != nil {
+                t.Fatalf("unexpected error: %v", err)
+            }
+        })
+    }
+}
+
+func TestDecodeResponseResult(t *testing.T) {
+    input := []byte(`{"id":7,"result":{"value":42}}`)
+
+    resp, err := DecodeResponse(input)
+    if err != nil {
+        t.Fatalf("DecodeResponse() error = %v", err)
+    }
+
+    if resp.ID != 7 {
+        t.Fatalf("expected ID 7, got %d", resp.ID)
+    }
+
+    if resp.Error != nil {
+        t.Fatal("expected no RPC error")
+    }
+
+    var result struct {
+        Value int `json:"value"`
+    }
+
+    if err := json.Unmarshal(resp.Result, &result); err != nil {
+        t.Fatalf("failed to decode result: %v", err)
+    }
+
+    if result.Value != 42 {
+        t.Fatalf("expected result value 42, got %d", result.Value)
+    }
+}
+
+func TestDecodeResponseError(t *testing.T) {
+    input := []byte(
+        `{"id":9,"error":{"code":404,"message":"method not found"}}`,
+    )
+
+    resp, err := DecodeResponse(input)
+    if err != nil {
+        t.Fatalf("DecodeResponse() error = %v", err)
+    }
+
+    if resp.ID != 9 {
+        t.Fatalf("expected ID 9, got %d", resp.ID)
+    }
+
+    if resp.Error == nil {
+        t.Fatal("expected RPC error")
+    }
+
+    if resp.Error.Code != CodeMethodNotFound {
+        t.Fatalf(
+            "expected error code %d, got %d",
+            CodeMethodNotFound,
+            resp.Error.Code,
+        )
+    }
+
+    if resp.Error.Message != "method not found" {
+        t.Fatalf(
+            "unexpected error message: %q",
+            resp.Error.Message,
+        )
+    }
+}

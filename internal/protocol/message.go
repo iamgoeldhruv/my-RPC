@@ -164,3 +164,45 @@ func NewErrorResponse(id uint64, code int, message string) (Response, error) {
 
 	return resp, nil
 }
+
+
+func DecodeResponse(data []byte) (Response, error) {
+    var fields map[string]json.RawMessage
+
+    if err := json.Unmarshal(data, &fields); err != nil {
+        return Response{}, fmt.Errorf(
+            "decode RPC response fields: %w",
+            err,
+        )
+    }
+
+    if fields == nil {
+        return Response{}, errors.New(
+            "RPC response must be a JSON object",
+        )
+    }
+
+    if _, ok := fields["id"]; !ok {
+        return Response{}, errors.New(
+            "response is missing id",
+        )
+    }
+
+    var resp Response
+
+    if err := json.Unmarshal(data, &resp); err != nil {
+        return Response{}, fmt.Errorf(
+            "decode RPC response: %w",
+            err,
+        )
+    }
+
+    if err := resp.Validate(); err != nil {
+        return Response{}, fmt.Errorf(
+            "validate RPC response: %w",
+            err,
+        )
+    }
+
+    return resp, nil
+}

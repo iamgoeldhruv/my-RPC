@@ -82,6 +82,17 @@ The project currently provides a reusable TCP transport layer with the following
 - Construction of successful and structured error responses
 - JSON serialization and framed transmission of RPC responses
 - Error handling for malformed requests, unknown methods, invalid arguments, and response serialization failures
+- Client-side RPC abstraction through a simple `Call(method, args, reply)` interface.
+- TCP connection establishment using context-aware dialing.
+- RPC request construction with unique request identifiers.
+- JSON serialization of RPC arguments and request messages.
+- Length-prefixed request transmission using the framing layer.
+- Reading and decoding framed RPC responses.
+- Response validation and request-response ID matching.
+- Deserialization of RPC results into caller-provided reply values.
+- Propagation of structured remote RPC errors to the caller.
+- Connection lifecycle management with safe, idempotent closing.
+- Serialized request/response operations over a persistent TCP connection.
 
 At this stage, the project includes a reusable TCP transport layer, a length-prefixed framing protocol, and an independent JSON-based RPC message protocol.
 
@@ -98,8 +109,11 @@ The project now integrates the JSON-based RPC protocol with the TCP transport la
 The RPC server supports end-to-end server-side request processing, including framed request reading, JSON decoding, service and method resolution, reflection-based method invocation, response serialization, and framed response transmission.
 
 The service registry and request dispatcher work together to dynamically invoke registered service methods based on incoming RPC requests.
+The project now includes a client-side RPC abstraction. Applications can establish a TCP connection to an RPC server and invoke registered service methods through a simple `Call(method, args, reply)` interface.
 
-The next development stage focuses on implementing the client-side RPC abstraction, enabling clients to invoke remote service methods through a simple `Call(method, args, reply)` interface.
+The client handles request serialization, framed network communication, response decoding, request-response correlation, result deserialization, and remote error propagation.
+
+Together, the RPC client and server provide the core request-response communication flow of the framework over persistent TCP connections.
 
 
 ---
@@ -125,6 +139,9 @@ The next development stage focuses on implementing the client-side RPC abstracti
 │   │   ├── frame.go
 │   │   ├── frame_test.go
 │   │   └── frame_bench_test.go
+│   ├── client
+│   │   ├── client.go
+│   │   └── client_test.go
 |   ├── protocol
 |   │   ├── message.go
 |   │   ├── message_test.go
@@ -373,6 +390,49 @@ The request-processing lifecycle consists of the following steps:
 8. **Construct Response:** Create either a successful RPC response or a structured error response.
 9. **Encode Response:** Serialize the response into JSON.
 10. **Write Response Frame:** Send the encoded response using `framing.WriteFrame`.
+### `internal/client`
+
+Implements the client-side RPC abstraction, allowing applications to invoke remote service methods without directly handling TCP connections, message framing, or JSON serialization.
+
+Current responsibilities:
+
+- Establishing TCP connections to RPC servers.
+- Managing the underlying network connection.
+- Generating unique request identifiers.
+- Constructing and validating RPC requests.
+- Serializing method arguments into JSON.
+- Writing length-prefixed RPC request frames.
+- Reading length-prefixed response frames.
+- Decoding and validating RPC responses.
+- Verifying response identifiers against their corresponding requests.
+- Deserializing successful results into caller-provided reply values.
+- Returning structured remote RPC errors.
+- Serializing request/response operations over a connection.
+- Providing safe and idempotent connection closing.
+
+The client uses the existing framing and protocol packages rather than implementing separate message encoding or transport logic.
+
+The client is responsible for initiating RPC calls and interpreting responses, while the RPC server remains responsible for service lookup, argument decoding, and method invocation.
+### RPC Client Call Lifecycle
+
+The client exposes a simple method invocation interface:
+
+```go
+Call(method string, args, reply interface{}) error
+```
+
+A client call follows these steps:
+
+1. **Generate Request ID:** Generate a unique identifier for the RPC call.
+2. **Construct Request:** Create a `protocol.Request` containing the request ID, fully qualified method name, and arguments.
+3. **Encode Request:** Serialize the request into JSON using the protocol package.
+4. **Write Request Frame:** Send the encoded request using `framing.WriteFrame`.
+5. **Read Response Frame:** Wait for the corresponding response using `framing.ReadFrame`.
+6. **Decode Response:** Deserialize the JSON payload into a `protocol.Response`.
+7. **Validate Response:** Validate the response structure and verify that its ID matches the original request.
+8. **Handle Result:** Return a remote RPC error if the response contains an error; otherwise, deserialize the result into the caller-provided reply value.
+
+The client and server communicate through the same framing and JSON protocol implementations. The client does not execute server-side request processing; it only sends requests and interprets responses.
 
 ### Error Handling
 
