@@ -6,6 +6,7 @@ import (
     "log/slog"
     "net"
     "testing"
+    "fmt"
 
     "my-rpc/internal/framing"
     "my-rpc/internal/protocol"
@@ -38,7 +39,7 @@ func TestRPCServerHandle(t *testing.T) {
         Params: json.RawMessage(`{"a":10,"b":20}`),
     }
 
-    requestPayload, err := protocol.EncodeRequest(&req)
+    requestPayload, err := protocol.EncodeRequest(req)
     if err != nil {
         t.Fatal(err)
     }
@@ -99,9 +100,9 @@ func TestRPCServerUnknownMethod(t *testing.T) {
         t.Fatal(err)
     }
 
-    logger := slog.New(
-        slog.NewTextHandler(io.Discard, nil),
-    )
+    // logger := slog.New(
+    //     slog.NewTextHandler(io.Discard, nil),
+    // )
 
     req := protocol.Request{
         ID:     2,
@@ -109,12 +110,12 @@ func TestRPCServerUnknownMethod(t *testing.T) {
         Params: json.RawMessage(`{}`),
     }
 
-    payload, err := protocol.EncodeRequest(&req)
+    payload, err := protocol.EncodeRequest(req)
     if err != nil {
         t.Fatal(err)
     }
 
-    response, err := server.processRequest(payload, logger)
+    response, err := server.processRequest(payload)
     if err != nil {
         t.Fatal(err)
     }
@@ -142,9 +143,6 @@ func TestRPCServerInvalidParameters(t *testing.T) {
         t.Fatal(err)
     }
 
-    logger := slog.New(
-        slog.NewTextHandler(io.Discard, nil),
-    )
 
     req := protocol.Request{
         ID:     3,
@@ -152,12 +150,12 @@ func TestRPCServerInvalidParameters(t *testing.T) {
         Params: json.RawMessage(`{"a":"hello","b":20}`),
     }
 
-    payload, err := protocol.EncodeRequest(&req)
+    payload, err := protocol.EncodeRequest(req)
     if err != nil {
         t.Fatal(err)
     }
 
-    response, err := server.processRequest(payload, logger)
+    response, err := server.processRequest(payload)
     if err != nil {
         t.Fatal(err)
     }
@@ -186,9 +184,7 @@ func TestRPCServerMethodError(t *testing.T) {
         t.Fatal(err)
     }
 
-    logger := slog.New(
-        slog.NewTextHandler(io.Discard, nil),
-    )
+   
 
     req := protocol.Request{
         ID:     4,
@@ -196,12 +192,12 @@ func TestRPCServerMethodError(t *testing.T) {
         Params: json.RawMessage(`{"a":10,"b":20}`),
     }
 
-    payload, err := protocol.EncodeRequest(&req)
+    payload, err := protocol.EncodeRequest(req)
     if err != nil {
         t.Fatal(err)
     }
 
-    response, err := server.processRequest(payload, logger)
+    response, err := server.processRequest(payload)
     if err != nil {
         t.Fatal(err)
     }

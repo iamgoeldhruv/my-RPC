@@ -71,6 +71,17 @@ The project currently provides a reusable TCP transport layer with the following
 - Extraction of method argument and response types
 - Storage of registered methods in a service registry
 - Thread-safe service registration using `sync.RWMutex`
+- Integration of the JSON RPC protocol with the TCP connection handler
+- Server-side RPC request processing over persistent TCP connections
+- Reading and decoding framed RPC requests
+- Validation of incoming RPC requests and method names
+- Service and method resolution through the reflection-based registry
+- Dynamic decoding of method arguments using registered argument types
+- Reflection-based service method invocation using `reflect.Value.Call`
+- Handling of service method execution errors and panics
+- Construction of successful and structured error responses
+- JSON serialization and framed transmission of RPC responses
+- Error handling for malformed requests, unknown methods, invalid arguments, and response serialization failures
 
 At this stage, the project includes a reusable TCP transport layer, a length-prefixed framing protocol, and an independent JSON-based RPC message protocol.
 
@@ -82,7 +93,13 @@ The project now includes a reflection-based RPC service registration layer.
 
 The server can register service receivers, inspect their exported methods using Go reflection, validate method signatures, extract argument and response types, and store eligible methods in a service registry for later request dispatching.
 
-The JSON protocol is not yet integrated into the TCP handler, and end-to-end RPC request dispatching remains future work.
+The project now integrates the JSON-based RPC protocol with the TCP transport layer.
+
+The RPC server supports end-to-end server-side request processing, including framed request reading, JSON decoding, service and method resolution, reflection-based method invocation, response serialization, and framed response transmission.
+
+The service registry and request dispatcher work together to dynamically invoke registered service methods based on incoming RPC requests.
+
+The next development stage focuses on implementing the client-side RPC abstraction, enabling clients to invoke remote service methods through a simple `Call(method, args, reply)` interface.
 
 
 ---
@@ -116,6 +133,7 @@ The JSON protocol is not yet integrated into the TCP handler, and end-to-end RPC
 │   │   ├── registry.go
 │   │   └── registry_test.go
 │   │   └── server.go
+│   │   └── server_test.go
 │   ├── logger
 │   │   └── logger.go
 │   └── transport
@@ -248,22 +266,31 @@ It operates on JSON payloads and remains independent of the transport layer and 
 The RPC protocol uses JSON to represent requests and responses. Each JSON message is transported as a length-prefixed frame using the existing framing layer.
 ### `internal/rpcserver`
 
-Implements the RPC server-side service registration layer using Go reflection.
+Implements the RPC server-side service registration and request-dispatching functionality using Go reflection.
 
 Current responsibilities:
 
 - Registering service receivers using `Register(name string, receiver any)`.
 - Validating service names and rejecting empty names or names containing dots.
 - Validating receivers and rejecting nil and typed-nil values.
-- Enumerating exported methods available on registered service receivers.
-- Inspecting method signatures using Go reflection.
-- Rejecting variadic methods and methods with incompatible signatures.
-- Extracting method argument and response types.
-- Storing eligible methods as metadata in a service registry.
-- Preventing duplicate service registration.
-- Synchronizing registry updates using a mutex.
+- Enumerating exported service methods using Go reflection.
+- Validating method signatures and filtering incompatible methods.
+- Extracting and storing method argument and response types.
+- Maintaining a thread-safe service registry using `sync.RWMutex`.
+- Reading framed RPC requests from established TCP connections.
+- Decoding and validating incoming JSON RPC requests.
+- Extracting service and method names from fully qualified method names (`Service.Method`).
+- Looking up registered services and methods.
+- Decoding request parameters into the registered method's argument type.
+- Dynamically invoking registered methods using `reflect.Value.Call`.
+- Handling method execution errors and recovering from method panics.
+- Constructing successful and structured error responses.
+- Encoding responses into JSON and writing them as length-prefixed frames.
+- Handling request-processing errors without exposing internal implementation details to clients.
 
-The registration layer prepares service metadata for future RPC request dispatching. It does not yet execute incoming RPC methods.
+The RPC server implements the TCP transport's `Handler` interface. This allows the TCP transport to delegate accepted connections to the RPC server without depending on RPC-specific functionality.
+
+The RPC server processes requests over established connections, while the TCP transport remains responsible for connection acceptance, timeouts, concurrency, and lifecycle management.
 
 ### Request Format
 
@@ -328,64 +355,206 @@ A failed request returns a structured error containing a numeric code and descri
 - JSON serialization is kept separate from message framing and TCP transport.
 
 The protocol package currently defines and validates these messages independently. Integration with the TCP handler and RPC dispatcher will be implemented in subsequent stages.
-## Architecture
+### RPC Request Processing
 
-```text
-                         Application
-                              │
-                              │
-                   signal.NotifyContext()
-                              │
-                              ▼
-                     context.Context
-                              │
-                              ▼
-                     +----------------+
-                     |   TCP Server   |
-                     +----------------+
-                              │
-               ┌──────────────┴────────────────────────────────────┐
-               │                                                   │
-               ▼                                                   ▼
-      Accept TCP Connections                              Wait for Context
-               │                                                   │
-               ▼                                                   ▼
-      Generate Connection ID                            Shutdown Signal
-               │                                                   │
-               ▼                                                   ▼
-      Create Child Logger                               listener.Close()
-               │                                                   │
-               ▼                                                   ▼
-      Wrap Connection with                           Stop Accepting New Clients
-          TimeoutConn                                           │
-               │                                                ▼
-               ▼                                   Wait for Active Connections
-      WaitGroup.Add(1)                                         │
-               │                                   ┌────────────┴────────────┐
-               ▼                                   ▼                         ▼
-        Handler Interface                All Connections Done      Shutdown Timeout
-               │                                   │                         │
-               ▼                                   └────────────┬────────────┘
-          EchoHandler                                         ▼
-               │                                         Server Exit
-               │
-        ┌──────┴──────┐
-        ▼             ▼
-   Read()         Write()
-        │             │
-        ▼             ▼
-SetReadDeadline  SetWriteDeadline
-        │             │
-        └──────┬──────┘
-               ▼
-      Underlying net.Conn
-               │
-               ▼
-     Timeout/Error Returned
-               │
-               ▼
-    Close Connection Gracefully
-                       
+The RPC server processes incoming requests using the existing framing, protocol, and service registry components.
+
+Each accepted TCP connection is delegated to the RPC server through the `tcp.Handler` interface.
+
+The request-processing lifecycle consists of the following steps:
+
+1. **Read Request Frame:** Read the incoming length-prefixed frame using `framing.ReadFrame`.
+2. **Decode Request:** Deserialize the JSON payload into a `protocol.Request` using `protocol.DecodeRequest`.
+3. **Resolve Method:** Extract the service and method names from the fully qualified method name (`Service.Method`).
+4. **Method Lookup:** Search the registered service registry for the requested service and method.
+5. **Decode Arguments:** Deserialize the request parameters into the argument type stored during service registration.
+6. **Invoke Method:** Dynamically invoke the registered service method using `reflect.Value.Call`.
+7. **Handle Execution Result:** Process the method's return value, handle returned errors, and recover from unexpected method panics.
+8. **Construct Response:** Create either a successful RPC response or a structured error response.
+9. **Encode Response:** Serialize the response into JSON.
+10. **Write Response Frame:** Send the encoded response using `framing.WriteFrame`.
+
+### Error Handling
+
+The server handles errors at each stage of request processing.
+
+| Error scenario | RPC error code |
+| --- | --- |
+| Invalid or malformed request | 400 |
+| Unknown service or method | 404 |
+| Invalid method arguments | 400 |
+| Service method execution failure | 500 |
+| Method panic | 500 |
+| Response serialization failure | 500 |
+
+Transport-level failures, such as incomplete frames or failed network writes, terminate the affected connection rather than being treated as application-level RPC errors.
+
+The server uses structured logging to record processing failures while returning controlled error messages to clients.
+## Architecture
+text
+```
+
+                              Application
+                                   |
+                                   |
+                        signal.NotifyContext()
+                                   |
+                                   v
+                            context.Context
+                                   |
+                                   v
+                         +-------------------+
+                         |     TCP Server    |
+                         +-------------------+
+                                   |
+                +------------------+----------------------+
+                |                                         |
+                v                                         v
+       Accept TCP Connections                      Wait for Context
+                |                                         |
+                v                                         v
+       Generate Connection ID                      Shutdown Signal
+                |                                         |
+                v                                         v
+       Create Child Logger                            listener.Close()
+                |                                         |
+                v                                         v
+       Wrap Connection with                      Stop Accepting New Clients
+           TimeoutConn                                     |
+                |                                          v
+                v                               Wait for Active Connections
+        WaitGroup.Add(1)                                    |
+                |                                +---------+----------+
+                v                                |                    |
+         Handler Interface                       v                    v
+                |                         All Connections       Shutdown Timeout
+                v                                Done                  |
+         +----------------+                       |                    |
+         |  RPC Server    |                       +---------+----------+
+         +----------------+                                 |
+                |                                           v
+                |                                      Server Exit
+                |
+                v
+         +------------------+
+         |   Handle(conn)   |
+         +------------------+
+                |
+                v
+          Read Request Frame
+                |
+                v
+         framing.ReadFrame()
+                |
+                v
+       +----------------------+
+       |   JSON RPC Request   |
+       +----------------------+
+                |
+                v
+       protocol.DecodeRequest()
+                |
+                v
+       Validate Request Fields
+                |
+                v
+       Extract Service.Method
+                |
+                v
+       +----------------------+
+       |   Service Registry   |
+       +----------------------+
+                |
+                v
+          Lookup Service
+                |
+                v
+          Lookup Method
+                |
+                +------------------------+
+                |                        |
+                v                        v
+          Method Found             Method Not Found
+                |                        |
+                v                        v
+       Decode Method Arguments    Create 404 Error Response
+                |
+                v
+       +------------------------+
+       |   Method Metadata      |
+       |------------------------|
+       | reflect.Value          |
+       | Argument Type          |
+       | Reply Type             |
+       +------------------------+
+                |
+                v
+       Invoke Registered Method
+                |
+                v
+        reflect.Value.Call()
+                |
+                +------------------------+
+                |                        |
+                v                        v
+         Method Successful          Method Error/Panic
+                |                        |
+                v                        v
+       Create Result Response     Create 500 Error Response
+                |                        |
+                +-----------+------------+
+                            |
+                            v
+                  +-------------------+
+                  |  RPC Response     |
+                  +-------------------+
+                            |
+                            v
+                 protocol.EncodeResponse()
+                            |
+                            v
+                   framing.WriteFrame()
+                            |
+                            v
+                    Write to TCP Client
+                            |
+                            v
+                   Response Sent
+                            |
+                            v
+                 Read Next Request Frame
+                            |
+                            |
+                       (Request Loop)
+
+
+       CONNECTION TIMEOUT MANAGEMENT
+       =============================
+
+                 TimeoutConn
+                     |
+           +---------+---------+
+           |                   |
+           v                   v
+        Read()              Write()
+           |                   |
+           v                   v
+    SetReadDeadline     SetWriteDeadline
+           |                   |
+           +---------+---------+
+                     |
+                     v
+              Underlying net.Conn
+                     |
+                     v
+              Timeout / I/O Error
+                     |
+                     v
+            Handler Exits on Error
+                     |
+                     v
+            Connection Closed by
+              TCP Server Lifecycle
 ```
 
 The transport layer manages networking concerns only.

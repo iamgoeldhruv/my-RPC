@@ -7,15 +7,17 @@ import (
     "syscall"
     "log"
     "my-rpc/internal/logger"
+    "my-rpc/internal/rpcserver"
     "my-rpc/internal/transport/tcp"
     "time"
+    
 )
 
 
 
 func main() {
     logger := logger.New()
-    handler := tcp.NewEchoHandler()
+    handler := rpcserver.NewServer()
 
     server := tcp.NewServer(
         tcp.Config{

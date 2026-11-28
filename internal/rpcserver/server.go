@@ -47,47 +47,49 @@ func (s *Server) Handle(conn net.Conn,logger *slog.Logger){
 	defer func() {
         logger.Info("RPC connection handler stopped")
     }()
-	payload,err:=framing.ReadFrame(conn)
-	if err!=nil{
-		if err != io.EOF {
+    for {
+        payload,err:=framing.ReadFrame(conn)
+        if err!=nil{
+            if err != io.EOF {
+                    logger.Error(
+                        "failed to read RPC frame",
+                        "error", err,
+                    )
+                }
+            return 
+
+
+        }
+        
+        response, err := s.processRequest(payload)
+            if err != nil {
                 logger.Error(
-                    "failed to read RPC frame",
+                    "failed to process RPC request",
                     "error", err,
                 )
+                return
             }
-		return 
-
-
-	}
-	
-	response, err := s.processRequest(payload)
+        responsePayload, err := protocol.EncodeResponse(response)
         if err != nil {
-            logger.Error(
-                "failed to process RPC request",
-                "error", err,
-            )
-            return
-        }
-	responsePayload, err := protocol.EncodeResponse(&response)
-	if err != nil {
-            logger.Error(
-                "failed to encode RPC response",
-                "error", err,
-            )
-            return
-        }
-	 if err := framing.WriteFrame(conn, responsePayload); err != nil {
-            logger.Error(
-                "failed to write RPC response",
-                "error", err,
-            )
-            return
-        }
+                logger.Error(
+                    "failed to encode RPC response",
+                    "error", err,
+                )
+                return
+            }
+        if err := framing.WriteFrame(conn, responsePayload); err != nil {
+                logger.Error(
+                    "failed to write RPC response",
+                    "error", err,
+                )
+                return
+            }
 
-        logger.Debug(
-            "RPC response sent",
-            "request_id", response.ID,
-        )
+            logger.Debug(
+                "RPC response sent",
+                "request_id", response.ID,
+            )
+    }
 }
 
 func (s *Server) processRequest(
