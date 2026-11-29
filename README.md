@@ -93,6 +93,15 @@ The project currently provides a reusable TCP transport layer with the following
 - Propagation of structured remote RPC errors to the caller.
 - Connection lifecycle management with safe, idempotent closing.
 - Serialized request/response operations over a persistent TCP connection.
+- End-to-end RPC integration tests using a real TCP connection.
+- Calculator service registered with the RPC server for integration testing.
+- Integration tests for Add, Subtract, Multiply, and Divide operations.
+- Verification of successful RPC request-response cycles.
+- Division-by-zero error propagation from server to client.
+- Unknown service and method error handling.
+- Verification that the persistent connection remains usable after RPC-level errors.
+- Integration-test server setup using an automatically assigned TCP port.
+- TCP server support for externally supplied listeners through `Serve(ctx, listener)`.
 
 At this stage, the project includes a reusable TCP transport layer, a length-prefixed framing protocol, and an independent JSON-based RPC message protocol.
 
@@ -141,7 +150,9 @@ Together, the RPC client and server provide the core request-response communicat
 │   │   └── frame_bench_test.go
 │   ├── client
 │   │   ├── client.go
-│   │   └── client_test.go
+│   │   ├── client_test.go
+│   │   ├── calculator_test.go
+│   │   └── integration_test.go
 |   ├── protocol
 |   │   ├── message.go
 |   │   ├── message_test.go
@@ -254,6 +265,9 @@ Responsibilities include:
 - Applying configurable read/write deadlines to every connection
 - Detecting idle or stalled clients through connection deadlines
 - Enforcing connection-level timeout policies independently of protocol logic
+- Supporting externally supplied TCP listeners through `Serve(ctx, listener)`.
+- Allowing callers to control listener creation and retrieve the actual bound address.
+- Supporting integration tests with dynamically assigned local TCP ports.
 
 ---
 ### `internal/protocol`
@@ -371,7 +385,7 @@ A failed request returns a structured error containing a numeric code and descri
 - Successful responses contain a result, while failed responses contain a structured error.
 - JSON serialization is kept separate from message framing and TCP transport.
 
-The protocol package currently defines and validates these messages independently. Integration with the TCP handler and RPC dispatcher will be implemented in subsequent stages.
+The protocol package currently defines and validates these messages independently. 
 ### RPC Request Processing
 
 The RPC server processes incoming requests using the existing framing, protocol, and service registry components.
@@ -628,7 +642,6 @@ The RPC server maintains a service registry containing registered service names 
 
 During registration, Go reflection is used to inspect service receivers, enumerate exported methods, validate method signatures, and store method metadata.
 
-This registry will later be used by the RPC dispatcher to resolve incoming `Service.Method` requests and invoke the corresponding registered method.
 
 ## Handler Abstraction
 
@@ -898,6 +911,49 @@ Run tests with the race detector:
 
 ```bash
 go test -race ./...
+```
+### RPC Client-Server Integration Tests
+
+The RPC client and server are tested together using a real TCP connection.
+
+The integration tests define a Calculator service with four methods:
+
+| Method | Operation |
+|---|---|
+| `Add` | Adds two integers |
+| `Subtract` | Subtracts the second integer from the first |
+| `Multiply` | Multiplies two integers |
+| `Divide` | Divides the first integer by the second |
+
+The test setup:
+
+1. Creates an RPC server.
+2. Registers the Calculator service.
+3. Creates a TCP listener on an automatically assigned local port.
+4. Starts the TCP server using the externally supplied listener.
+5. Establishes an RPC client connection.
+6. Executes RPC calls and validates their responses.
+
+The integration tests cover:
+
+- Successful Add, Subtract, Multiply, and Divide calls.
+- Division-by-zero error propagation.
+- Unknown service handling.
+- Unknown method handling.
+- Successful RPC calls after previous RPC-level errors.
+- Multiple sequential requests over a persistent TCP connection.
+- Client and server cleanup after test execution.
+
+Run the RPC client and server integration tests:
+
+```bash
+go test -v ./internal/client
+```
+
+Run all Calculator integration tests:
+
+```bash
+go test -v ./internal/client -run TestCalculator
 ```
 
 Go automatically mutates seed inputs to explore additional input combinations.
